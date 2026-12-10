@@ -1,268 +1,153 @@
 import {
-    IonSearchbar,
-    IonButton,
-    IonLabel,
-    IonIcon,
-    IonItem,
-    IonList,
-    IonCard,
-    IonCardHeader,
-    IonCardContent,
-    IonCardSubtitle,
-    IonNote,
-    IonHeader,
-    IonTitle,
-    IonButtons,
-    IonToolbar,
-    IonContent,
-    IonCardTitle,
-    IonModal,
-    IonText,
-    IonAlert,
-    useIonLoading,
-    IonInfiniteScroll,
-    IonInfiniteScrollContent,
-} from '@ionic/react';
+    IonButton, IonButtons, IonCard, IonCardContent, IonCardHeader, IonCardTitle, IonContent, IonHeader, IonInfiniteScroll,
+    IonInfiniteScrollContent, IonModal, IonRefresher, IonRefresherContent, IonSearchbar, IonTitle, IonToolbar, useIonToast,
+} from '@ionic/react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import DetailOrder from '../components/DetailOrder'
+import ErrorState from '../components/ErrorState'
+import ListSkeleton from '../components/ListSkeleton'
+import OrderCard from '../components/OrderCard'
+import { errorMessage } from '../lib/errors'
+import Service from '../Service'
+import { CartRow, Order } from '../types'
 
-import queryString from 'query-string'
-import { useState, useEffect, forwardRef, useImperativeHandle } from "react";
-import { fastFood, rocket } from 'ionicons/icons';
-import DetailOrder from '../components/DetailOrder';
-import { Shimmer } from 'react-shimmer'
-import Service from "../Service"
+const PAGE_SIZE = 10
 
-const History = forwardRef((props, ref) => {
-
-    const [loading, setLoading] = useState(true)
-    const [items, setItems] = useState<any[]>([]);
-    const [cart, setCart] = useState<any[]>([]);
-    const [order, setOrder] = useState<any>();
-    const [errorReseponse, setErrorResponse] = useState('')
-    const [page, setPage] = useState(1)
+const History: React.FC<{ refreshKey: number }> = ({ refreshKey }) => {
     const [search, setSearch] = useState('')
-    const [modalView, setModalView] = useState(false);
-    const [present, dismiss] = useIonLoading();
-    const limit: number = 10
+    const [items, setItems] = useState<Order[]>([])
+    const [page, setPage] = useState(1)
+    const [hasMore, setHasMore] = useState(true)
+    const [loading, setLoading] = useState(true)
+    const [error, setError] = useState('')
+    const [detail, setDetail] = useState<{ order: Order; cart: CartRow[] } | null>(null)
+    const [detailLoading, setDetailLoading] = useState(false)
+    const [modalOpen, setModalOpen] = useState(false)
+    const [toast] = useIonToast()
+    const seq = useRef(0) // a newer search/refresh always supersedes older in-flight responses
+    const firstKey = useRef(true)
 
-    useImperativeHandle(ref, () => ({
-        setLoadData() {
-            loadData()
-        }
-    }));
-
-    const addMore = async (pageMore: number) => {
-
-        let params: any = {
-            page: pageMore,
-            limit: limit
-        }
-
-        if (search) {
-            params = {
-                ...params,
-                search: search
-            }
-        }
-
-        const filterQueryParam = decodeURIComponent(queryString.stringify(params))
-        await Service.history.list(filterQueryParam)
-            .then((response) => {
-                const data = response.data
-                setItems([...items, ...data])
-            })
-            .catch((error) => {
-                const msg = error.status === 401 ? Service.expiredMessage : (error.message || error.response.data?.message)
-                setErrorResponse(msg)
-            })
-
-    }
-
-    const loadData = async () => {
-
-        let params: any = {
-            page: page,
-            limit: limit
-        }
-
-        if (search) {
-            params = {
-                ...params,
-                search: search
-            }
-        }
-
-        const filterQueryParam = decodeURIComponent(queryString.stringify(params))
-
-        setLoading(true)
-        await Service.history.list(filterQueryParam)
-            .then((response) => {
-                const data = response.data
+    const loadFirst = useCallback(
+        async (showSkeleton: boolean) => {
+            const mine = ++seq.current
+            if (showSkeleton) setLoading(true)
+            try {
+                const data = await Service.history.list({ page: 1, limit: PAGE_SIZE, search })
+                if (mine !== seq.current) return
                 setItems(data)
-                setTimeout(() => {
-                    setLoading(false)
-                }, 1500)
-            })
-            .catch((error) => {
-                const msg = error.status === 401 ? Service.expiredMessage : (error.message || error.response.data?.message)
-                setErrorResponse(msg)
-            })
-    }
+                setPage(1)
+                setHasMore(data.length >= PAGE_SIZE)
+                setError('')
+            } catch (e) {
+                if (mine !== seq.current) return
+                setError(errorMessage(e))
+            } finally {
+                if (mine === seq.current) setLoading(false)
+            }
+        },
+        [search],
+    )
 
-    const handleView = async (event: any, id: string) => {
-        const e = event
-        e.preventDefault();
-        present({ message: 'Please Wait.....', duration: 0 });
-        await Service.order.detail(id)
-            .then((response) => {
-                const data = response.data
-                setOrder(data.order)
-                setCart(data.cart)
-                setTimeout(() => {
-                    dismiss()
-                    setModalView(true)
-                }, 1500)
-            })
-            .catch((error) => {
-                console.log(error)
-            })
-    }
-
+    // New search term (including clearing it back to empty) -> restart from page 1 with the NEW value.
     useEffect(() => {
-        loadData();
-        return () => {
-            setItems([])
-            setLoading(false)
-            setSearch('')
-            setCart([])
-            setOrder({})
-        };
-    }, []);
+        void loadFirst(true)
+    }, [loadFirst])
+
+    // Re-selecting the tab / finishing an order refreshes quietly.
+    useEffect(() => {
+        if (firstKey.current) {
+            firstKey.current = false
+            return
+        }
+        void loadFirst(false)
+    }, [refreshKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
+    const loadMore = async (event: CustomEvent<void>) => {
+        const target = event.target as HTMLIonInfiniteScrollElement
+        const mine = seq.current
+        try {
+            const next = page + 1
+            const data = await Service.history.list({ page: next, limit: PAGE_SIZE, search })
+            if (mine === seq.current) {
+                setItems((prev) => [...prev, ...data.filter((o) => !prev.some((p) => p.id === o.id))])
+                setPage(next)
+                setHasMore(data.length >= PAGE_SIZE)
+            }
+        } catch (e) {
+            setHasMore(false) // stop asking; a refresh or new search resets this
+            toast({ message: errorMessage(e), duration: 2000, color: 'danger', position: 'bottom' })
+        } finally {
+            await target.complete() // only after the data arrived (it used to complete after a fixed 500ms)
+        }
+    }
+
+    const openDetail = async (id: number) => {
+        setDetail(null)
+        setDetailLoading(true)
+        setModalOpen(true)
+        try {
+            setDetail(await Service.history.detail(id))
+        } catch (e) {
+            setModalOpen(false)
+            toast({ message: errorMessage(e), duration: 2000, color: 'danger', position: 'bottom' })
+        } finally {
+            setDetailLoading(false)
+        }
+    }
 
     return (
         <>
-            <div style={{ marginTop: '70px' }}>
-                <IonSearchbar
-                    onIonClear={() => {
-                        setSearch('')
-                        setTimeout(loadData)
-                    }} onIonInput={(event: Event) => {
-                        const value = (event.target as HTMLIonInputElement).value as string
-                        if (value !== null && value !== '') {
-                            setSearch(value)
-                            setTimeout(loadData)
-                        }
-                    }} placeholder="Search" showClearButton="always" debounce={1000}></IonSearchbar>
-            </div>
-            <div className='ion-no-margin'>
-                {loading ? <>
-                    {Array.from(Array(10), (e, i) => {
-                        return (
-                            <IonCard key={i} className='ion-margin-top'>
-                                <Shimmer width={500} height={80} />
-                            </IonCard>
-                        )
-                    })}
-                </> : <>
-                    {items.map((item, index) => (
-                        <IonCard key={index}>
-                            <IonCardHeader color={'primary'} className='ion-padding' style={{ textAlign: 'center' }}>
-                                <IonCardSubtitle>
-                                    <IonText color={'light'}>{`Detail Order ${item.order_number}`}</IonText>
-                                </IonCardSubtitle>
-                            </IonCardHeader>
-                            <IonCardContent className='ion-no-padding'>
-                                <IonList inset={true} lines="none">
-                                    <IonItem>
-                                        <IonLabel>Order ID </IonLabel>
-                                        <IonNote slot="end">{item.order_number}</IonNote>
-                                    </IonItem>
-                                    <IonItem>
-                                        <IonLabel>Order Type</IonLabel>
-                                        <IonNote slot="end" color={item.order_type === 'Dine In' ? 'success' : 'primary'}>
-                                            <IonIcon style={{ marginRight: '5px' }} icon={item.order_type === 'Dine In' ? fastFood : rocket} />{item.order_type}
-                                        </IonNote>
-                                    </IonItem>
-                                    <IonItem>
-                                        <IonLabel>Order Date</IonLabel>
-                                        <IonNote slot="end">{item.created_at}</IonNote>
-                                    </IonItem>
-                                    <IonItem>
-                                        <IonLabel>Customer Name</IonLabel>
-                                        <IonNote slot="end">{item.customer_name}</IonNote>
-                                    </IonItem>
-                                    <IonItem>
-                                        <IonLabel>Casheir Name</IonLabel>
-                                        <IonNote slot="end">{item.cashier_name}</IonNote>
-                                    </IonItem>
-                                    {item.order_type === 'Dine In' ? <>
-                                        <IonItem>
-                                            <IonLabel>Table</IonLabel>
-                                            <IonNote slot="end">{item.table_number}</IonNote>
-                                        </IonItem>
-                                    </> : <></>}
-                                    <IonItem>
-                                        <IonLabel color={'primary'}>Total Item</IonLabel>
-                                        <IonNote slot="end" color={'primary'}>{item.total_item}</IonNote>
-                                    </IonItem>
-                                    <IonItem>
-                                        <IonLabel color={'danger'}>Total Paid</IonLabel>
-                                        <IonNote slot="end" color={'danger'}>{' '}${parseFloat(item.total_paid).toFixed(2)}</IonNote>
-                                    </IonItem>
-                                </IonList>
-                            </IonCardContent>
-                            <IonButton expand="full" color="dark" onClick={(event) => handleView(event, item._id)}>
-                                <IonIcon icon={search} style={{ marginRight: '2px' }} color='light' />
-                                <IonText color='light'>View Order</IonText>
-                            </IonButton>
-                        </IonCard>
-                    ))}
-                </>}
-            </div>
-            <IonModal isOpen={modalView && cart.length > 0}>
+            <IonRefresher slot="fixed" onIonRefresh={async (e) => { await loadFirst(false); e.detail.complete() }}>
+                <IonRefresherContent />
+            </IonRefresher>
+            <IonSearchbar
+                placeholder="Search order, table, customer or cashier"
+                showClearButton="always"
+                debounce={500}
+                onIonInput={(e) => setSearch(String(e.detail.value ?? ''))}
+            />
+            {loading ? (
+                <ListSkeleton count={6} height={150} />
+            ) : error && items.length === 0 ? (
+                <ErrorState message={error} onRetry={() => void loadFirst(true)} />
+            ) : items.length === 0 ? (
+                <IonCard><IonCardContent className="ion-text-center"><small>No Data Available in Order Record</small></IonCardContent></IonCard>
+            ) : (
+                items.map((o) => (
+                    <OrderCard key={o.id} order={o}>
+                        <IonButton expand="full" color="dark" onClick={() => void openDetail(o.id)}>Show Detail Order</IonButton>
+                    </OrderCard>
+                ))
+            )}
+
+            <IonInfiniteScroll disabled={!hasMore || loading} onIonInfinite={loadMore}>
+                <IonInfiniteScrollContent loadingText="Please wait..." />
+            </IonInfiniteScroll>
+
+            <IonModal isOpen={modalOpen} onDidDismiss={() => setModalOpen(false)}>
                 <IonHeader>
                     <IonToolbar>
                         <IonTitle>Detail Order</IonTitle>
-                        <IonButtons slot="end">
-                            <IonButton onClick={() => setModalView(false)}>Close</IonButton>
-                        </IonButtons>
+                        <IonButtons slot="end"><IonButton onClick={() => setModalOpen(false)}>Close</IonButton></IonButtons>
                     </IonToolbar>
                 </IonHeader>
                 <IonContent>
-                    <IonCard>
-                        <IonCardHeader color={'primary'} style={{ textAlign: 'center' }}>
-                            <IonCardTitle>TABLE {order?.table_number}</IonCardTitle>
-                        </IonCardHeader>
-                        <IonCardContent>
-                            <DetailOrder items={cart} totalPaid={order?.total_paid} />
-                        </IonCardContent>
-                    </IonCard>
+                    {detailLoading || !detail ? (
+                        <ListSkeleton count={4} />
+                    ) : (
+                        <IonCard>
+                            <IonCardHeader color="primary" style={{ textAlign: 'center' }}>
+                                <IonCardTitle>{detail.order.orderType === 'Dine In' ? `TABLE ${detail.order.tableNumber}` : 'TAKE AWAY'}</IonCardTitle>
+                            </IonCardHeader>
+                            <IonCardContent>
+                                <DetailOrder items={detail.cart} totalPaid={detail.order.totalPaid} />
+                            </IonCardContent>
+                        </IonCard>
+                    )}
                 </IonContent>
             </IonModal>
-            <IonInfiniteScroll
-                onIonInfinite={(event) => {
-                    const nextPage = page + 1
-                    setPage(nextPage)
-                    setTimeout(() => {
-                        addMore(nextPage)
-                    }, 500)
-                    setTimeout(() => event.target.complete(), 500);
-                }}
-            >
-                <IonInfiniteScrollContent>
-                    <IonInfiniteScrollContent loadingText="Please wait..." ></IonInfiniteScrollContent>
-                </IonInfiniteScrollContent>
-            </IonInfiniteScroll>
-            <IonAlert
-                isOpen={errorReseponse !== ''}
-                header="Request Failed"
-                subHeader="Could not get status."
-                message={errorReseponse}
-                buttons={['Ok']}
-                onDidDismiss={() => setErrorResponse('')}
-            ></IonAlert>
         </>
     )
+}
 
-})
-
-export default History;
+export default History

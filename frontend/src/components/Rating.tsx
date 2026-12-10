@@ -1,27 +1,23 @@
-import { IonIcon } from '@ionic/react';
-import { starOutline, star } from 'ionicons/icons';
+import { IonIcon } from '@ionic/react'
+import { star, starOutline } from 'ionicons/icons'
+import { starCount } from '../lib/cart'
 
 interface IRating {
-    maxRating: number,
+    maxRating: number
     rating: number
 }
 
-const Rating: React.FC<IRating> = (props: IRating) => {
-    const maxStar = 10
-    const maxRating = props.maxRating
-    const rating = props.rating
-    const current = (((rating / maxRating) * 100) / maxStar)
-    const currentRound = Math.round(current)
-    const less = maxStar - currentRound
+const MAX_STAR = 10
+
+/** Ten small stars, filled relative to the best-rated item. Never throws, even if maxRating is 0. */
+const Rating: React.FC<IRating> = ({ maxRating, rating }) => {
+    const filled = starCount(rating, maxRating, MAX_STAR)
     return (
-        <>
-            {Array.from(Array(currentRound), (e, i) => {
-                return (<IonIcon key={i} icon={star} style={{ fontSize: '10px' }} color='warning'></IonIcon>)
-            })}
-            {Array.from(Array(less), (e, i) => {
-                return (<IonIcon key={i} icon={starOutline} style={{ fontSize: '10px' }} color='warning'></IonIcon>)
-            })}
-        </>
+        <span aria-label={`Rating ${filled} of ${MAX_STAR}`}>
+            {Array.from({ length: MAX_STAR }, (_, i) => (
+                <IonIcon key={i} icon={i < filled ? star : starOutline} style={{ fontSize: '10px' }} color="warning" />
+            ))}
+        </span>
     )
 }
 

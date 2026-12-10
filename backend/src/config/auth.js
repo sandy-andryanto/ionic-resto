@@ -1,5 +1,5 @@
 /**
- * This file is part of the Sandy Andryanto Blog Application.
+ * This file is part of the Sandy Andryanto Resto Application.
  *
  * @author     Sandy Andryanto <sandy.andryanto.official@gmail.com>
  * @copyright  2025
@@ -14,34 +14,34 @@ const User = require('../models/user.model');
 
 async function authUser(req) {
     const bearerHeader = req.headers['authorization'];
-    if (typeof bearerHeader !== 'undefined') {
+    if (typeof bearerHeader === 'undefined') {
+        return undefined
+    }
 
-        let user_id;
-        const bearer = bearerHeader.split(' ');
-        const bearerToken = bearer[1];
+    const bearerToken = bearerHeader.split(' ')[1];
+    let authData;
 
-        jwt.verify(bearerToken, process.env.JWT_SECRET_KEY, (err, authData) => {
-            if (err) {
-                console.log(err);
-            }
-            if (authData["sub"]) {
-                user_id = authData["sub"]
-            }
+    try {
+        authData = jwt.verify(bearerToken, process.env.JWT_SECRET_KEY);
+    } catch (err) {
+        // invalid / expired token: treat as unauthenticated instead of crashing
+        return undefined
+    }
+
+    const user_id = authData && authData["sub"]
+
+    // Tokens issued before the MongoDB -> PostgreSQL migration carry an ObjectId
+    // as `sub`; those are not valid ids anymore, so treat them as unauthenticated.
+    if (user_id !== undefined && /^\d+$/.test(String(user_id))) {
+        let user = await User.findByPk(Number(user_id), {
+            attributes: { exclude: ['password', 'forgot_password_token', 'forgot_password_expired'] }
         })
 
-        if(user_id !== undefined){
-            let user = await User.findOne({ _id: user_id })
-
-            if(user !== undefined && user !== null){
-                const userObject = user.toObject()
-                delete userObject.password
-                delete userObject.role
-                return userObject
-            }
-
+        if (user !== undefined && user !== null) {
+            return user.toJSON()
         }
-
     }
+
     return undefined
 }
 

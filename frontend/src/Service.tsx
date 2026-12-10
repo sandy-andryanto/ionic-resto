@@ -1,115 +1,146 @@
-import axios from "axios"
+import axios, { AxiosError } from 'axios'
+import { ApiError, extractMessage } from './lib/errors'
+import { homeFromJson, mapList, menuFromJson, orderDetailFromJson, orderFromJson, tableFromJson, cartRowFromJson, userFromJson } from './lib/mappers'
+import { SESSION_EXPIRED_EVENT, session } from './lib/session'
+import { CartRow, HomeSummary, MenuItem, Order, OrderDetail, SaveOrderPayload, TableInfo, User } from './types'
 
-const http = (auth_token?: string) => {
-
-
-    let headers = {}
-
-    headers = {
-        ...headers,
-        "Content-type": "application/json",
+declare module 'axios' {
+    interface AxiosRequestConfig {
+        /** Public endpoint: no bearer token, and a 401 is a normal failure (e.g. wrong password), not an expired session. */
+        public?: boolean
     }
+}
 
-    if (localStorage.getItem('auth_token') !== undefined && localStorage.getItem('auth_token') !== null) {
-        auth_token = localStorage.getItem('auth_token')!
-    }
+/** Backend origin WITHOUT the trailing /api, e.g. http://localhost:8000 (see .env.example). */
+export const API_ORIGIN = String(import.meta.env.VITE_APP_BACKEND_URL ?? 'http://localhost:8000').replace(/\/+$/, '')
+export const API_BASE_URL = `${API_ORIGIN}/api`
 
-    if (auth_token !== undefined && auth_token !== null) {
-        headers = {
-            ...headers,
-            "Authorization ": `Bearer ${auth_token}`
+const client = axios.create({
+    baseURL: API_BASE_URL,
+    timeout: 20000,
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+})
+
+client.interceptors.request.use((config) => {
+    const token = session.getToken()
+    // The header name must be exactly "Authorization" (the old code sent "Authorization " with a
+    // trailing space, so the server never saw the token and every call came back 401).
+    if (token && !config.public) config.headers.set('Authorization', `Bearer ${token}`)
+    return config
+})
+
+client.interceptors.response.use(
+    (response) => response,
+    (error: AxiosError) => {
+        const status = error.response?.status
+        let apiError: ApiError
+        if (error.response) {
+            apiError = new ApiError(extractMessage(error.response.data, `Request failed (${status})`), status)
+        } else if (error.code === 'ECONNABORTED') {
+            apiError = new ApiError('Request timed out. Please try again.')
+        } else {
+            apiError = new ApiError('Cannot reach the server. Check your connection and the backend URL.')
         }
-    }
 
-    return axios.create({ baseURL: `${import.meta.env.VITE_APP_BACKEND_URL}`, headers: headers })
+        // An authenticated request was rejected: the token is invalid/expired. End the session once.
+        if (status === 401 && !error.config?.public && session.isAuthenticated()) {
+            session.clear()
+            window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
+        }
+        return Promise.reject(apiError)
+    },
+)
+
+const ping = async (): Promise<void> => {
+    await client.get('/ping', { public: true, timeout: 8000 })
 }
-
-const ping = async () => {
-    return await http().get("/api/ping")
-}
-
-const expiredMessage = `Your session has been expired. Please log in again to continue using the app`
 
 const auth = {
-    login: async (body: unknown) => {
-        return await http().post("/api/auth/login", body)
+    /** The API answers with the user fields and `token` side by side (no nested `user`). */
+    async login(email: string, password: string): Promise<User> {
+        const { data } = await client.post('/auth/login', { email, password }, { public: true })
+        if (!data?.token) throw new ApiError('Unexpected response from the server.')
+        const user = userFromJson(data)
+        session.start(String(data.token), user)
+        return user
     },
-    forgot: async (body: unknown) => {
-        return await http().post("/api/auth/email/forgot", body)
+    async forgot(email: string): Promise<{ message: string; token: string }> {
+        const { data } = await client.post('/auth/email/forgot', { email }, { public: true })
+        return { message: String(data?.message ?? ''), token: String(data?.token ?? '') }
     },
-    reset: async (token: string | undefined, body: unknown) => {
-        return await http().post(`/api/auth/email/reset/${token}`, body)
+    async reset(token: string, body: { email: string; password: string; confirmPassword: string }): Promise<string> {
+        const { data } = await client.post(`/auth/email/reset/${encodeURIComponent(token)}`, body, { public: true })
+        return String(data?.message ?? 'Your password has been reset!')
     },
-}
-
-const getUpload = (path: string) => {
-    return `${import.meta.env.VITE_APP_BACKEND_URL}/${path}`
+    logout() {
+        session.clear()
+    },
 }
 
 const profile = {
-    detail: async () => {
-        return await http().get("/api/profile/detail")
+    async detail(): Promise<User> {
+        const { data } = await client.get('/profile/detail')
+        const user = userFromJson(data)
+        session.setUser(user)
+        return user
     },
-    changePassword: async (body: unknown) => {
-        return await http().post("/api/profile/password", body)
+    async update(input: { name: string; email: string; phone: string; gender: string; address: string }): Promise<{ user: User; message: string }> {
+        const { data } = await client.post('/profile/update', { ...input, gender: input.gender.toLowerCase() })
+        const user = await profile.detail() // refresh the cached copy so every screen shows the new values
+        return { user, message: String(data?.message ?? 'Your profile has been changed') }
     },
-    changeProfile: async (body: unknown) => {
-        return await http().post("/api/profile/update", body)
-    },
-    upload: async (formData: unknown) => {
-        const auth_token = localStorage.getItem('auth_token')
-        const headerUpload = {
-            'Content-Type': 'multipart/form-data',
-            "Authorization ": `Bearer ${auth_token}`
-        }
-        return await axios.create({ baseURL: `${import.meta.env.VITE_APP_BACKEND_URL}`, headers: headerUpload }).post("/api/profile/upload", formData)
+    async changePassword(body: { currentPassword: string; password: string; confirmPassword: string }): Promise<string> {
+        const { data } = await client.post('/profile/password', body)
+        return String(data?.message ?? 'Your current password has been changed!!')
     },
 }
 
 const home = {
-    summary: async () => {
-        return await http().get("/api/home/summary")
-    },
-}
-
-const history = {
-    list: async (params: string) => {
-        return await http().get(`/api/history/list?${params}`)
-    },
-    detail: async (id: string) => {
-        return await http().get(`/api/history/detail/${id}`)
+    async summary(): Promise<HomeSummary> {
+        const { data } = await client.get('/home/summary')
+        return homeFromJson(data)
     },
 }
 
 const menu = {
-    list: async () => {
-        return await http().get('/api/menu/list')
+    /** The backend caps `limit` at 1000; the menu is small, so load it once and filter on the device. */
+    async list(): Promise<MenuItem[]> {
+        const { data } = await client.get('/menu/list', { params: { page: 1, limit: 1000 } })
+        return mapList(data, menuFromJson)
+    },
+}
+
+const history = {
+    async list(params: { page: number; limit: number; search?: string }): Promise<Order[]> {
+        const query: Record<string, string | number> = { page: params.page, limit: params.limit }
+        if (params.search?.trim()) query.search = params.search.trim()
+        const { data } = await client.get('/history/list', { params: query })
+        return mapList(data, orderFromJson)
+    },
+    async detail(id: number | string): Promise<{ order: Order; cart: CartRow[] }> {
+        const { data } = await client.get(`/history/detail/${encodeURIComponent(String(id))}`)
+        return { order: orderFromJson(data?.order), cart: mapList(data?.cart, cartRowFromJson) }
     },
 }
 
 const order = {
-    pending: async () => {
-        return await http().get('/api/order/pending')
+    async pending(): Promise<Order[]> {
+        const { data } = await client.get('/order/pending')
+        return mapList(data, orderFromJson)
     },
-    item: async () => {
-        return await http().get('/api/order/items')
+    /** Free tables + active menus for the "create order" form. */
+    async items(): Promise<{ tables: TableInfo[]; menus: MenuItem[] }> {
+        const { data } = await client.get('/order/items')
+        return { tables: mapList(data?.tables, tableFromJson), menus: mapList(data?.menus, menuFromJson) }
     },
-    save: async (body: unknown) => {
-        return await http().post("/api/order/save", body)
+    async detail(id: number | string): Promise<OrderDetail> {
+        const { data } = await client.get(`/order/detail/${encodeURIComponent(String(id))}`)
+        return orderDetailFromJson(data)
     },
-    detail: async (id: string) => {
-        return await http().get(`/api/order/detail/${id}`)
+    async save(payload: SaveOrderPayload): Promise<string | undefined> {
+        const { data } = await client.post('/order/save', payload)
+        return typeof data?.message === 'string' ? data.message : undefined
     },
 }
 
-export default {
-    ping,
-    getUpload,
-    expiredMessage,
-    auth,
-    profile,
-    home,
-    history,
-    order,
-    menu
-}
+export default { ping, auth, profile, home, menu, history, order }

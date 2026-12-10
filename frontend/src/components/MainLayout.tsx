@@ -1,345 +1,187 @@
 import {
-    IonIcon,
-    IonTabBar,
-    IonTabButton,
-    IonTabs,
-    IonTab,
-    IonFab,
-    IonFabButton,
-    IonPage,
-    IonHeader,
-    IonToolbar,
-    IonTitle,
-    IonButtons,
-    IonMenuButton,
-    IonButton,
-    IonContent,
-    IonModal,
-    IonCard,
-    IonCardContent,
-    IonCardHeader,
-    IonCardTitle,
-    IonFabList,
-    IonList,
-    IonItem,
-    IonLabel,
-    IonNote,
-    IonText
-} from '@ionic/react';
-import { homeSharp, timeSharp, personOutline, search, wallet, restaurant, create, add, fastFood, rocket } from 'ionicons/icons';
-import Home from '../pages/Home';
-import Menu from '../pages/Menu';
-import History from '../pages/History';
-import Profile from '../pages/Profile';
-import CreateOrder from './CreateOrder';
-import CheckoutOrder from './CheckoutOrder';
-import DetailOrder from './DetailOrder';
-import { useState, useEffect, useCallback, useRef } from "react";
-import Service from '../Service';
-import { Shimmer } from 'react-shimmer'
+    IonBadge, IonButton, IonButtons, IonCard, IonCardContent, IonCardHeader, IonCardTitle, IonContent, IonFab, IonFabButton,
+    IonFabList, IonHeader, IonIcon, IonModal, IonPage, IonTab, IonTabBar, IonTabButton, IonTabs, IonTitle, IonToolbar,
+} from '@ionic/react'
+import { add, create, fastFood, homeSharp, personOutline, restaurant, search, timeSharp, wallet } from 'ionicons/icons'
+import { useCallback, useState } from 'react'
+import { useLoader } from '../hooks/useLoader'
+import Service from '../Service'
+import History from '../pages/History'
+import Home from '../pages/Home'
+import Menu from '../pages/Menu'
+import Profile from '../pages/Profile'
+import CheckoutOrder from './CheckoutOrder'
+import CreateOrder from './CreateOrder'
+import DetailOrder from './DetailOrder'
+import ErrorState from './ErrorState'
+import ListSkeleton from './ListSkeleton'
+import OrderCard from './OrderCard'
+
+const TITLES: Record<string, string> = { home: 'Home', history: 'History', menu: 'Menu', profile: 'Profile' }
 
 const MainLayout: React.FC = () => {
+    const [title, setTitle] = useState('Home')
+    // Every tab reloads when this changes (tab switch or finished order). The old code kept the tab name in a
+    // stale closure, so after an order only the Home tab ever refreshed.
+    const [refreshKey, setRefreshKey] = useState(0)
+    const bump = useCallback(() => setRefreshKey((k) => k + 1), [])
 
-    const [title, setTitle] = useState('Home');
-    const [tab, setTab] = useState('home');
-    const [modalCart, setModalCart] = useState(false);
-    const [modalView, setModalView] = useState(false);
-    const [modalCheckout, setModalCheckout] = useState(false);
-    const [modalCreate, setModalCreate] = useState(false);
-    const [items, setItems] = useState<string[]>([]);
-    const homeRef = useRef<any>(null);
-    const historyRef = useRef<any>(null);
-    const menuRef = useRef<any>(null);
-    const [order, setOrder] = useState<any[]>([]);
-    const [loadingOrder, setLoadingOrder] = useState(true)
-    const [detail, setDetail] = useState<any>();
-    const [cart, setCart] = useState<any[]>([]);
-    const [loadingCart, setLoadingCart] = useState(true)
+    const [pendingOpen, setPendingOpen] = useState(false)
+    const [createOpen, setCreateOpen] = useState(false)
+    const [viewId, setViewId] = useState<number | null>(null)
+    const [checkoutId, setCheckoutId] = useState<number | null>(null)
 
-    const handleTitle = (event: any) => {
-        let tabTitle = event.detail.tab
-        let tabName = String(tabTitle).charAt(0).toUpperCase() + String(tabTitle).slice(1);
-        setTitle(tabName)
-        setTab(tabTitle)
-        if (tabTitle === 'home') {
-            homeRef.current?.setLoadData()
-        } else if (tabTitle === 'history') {
-            historyRef.current?.setLoadData()
-        } else if (tabTitle === 'menu') {
-            menuRef.current?.setLoadData()
-        }
-    }
+    const pending = useLoader(() => Service.order.pending(), [refreshKey, pendingOpen])
+    const view = useLoader(() => (viewId === null ? Promise.resolve(null) : Service.order.detail(viewId)), [viewId])
 
     const finishOrder = useCallback(() => {
-        setModalCreate(false)
-        setModalCheckout(false)
-        setModalCart(false)
-        setModalView(false)
-        if (tab === 'home') {
-            homeRef.current?.setLoadData()
-        } else if (tab === 'history') {
-            historyRef.current?.setLoadData()
-        } else if (tab === 'menu') {
-            menuRef.current?.setLoadData()
-        }
-    }, []);
+        setCreateOpen(false)
+        setCheckoutId(null)
+        setViewId(null)
+        setPendingOpen(false)
+        bump()
+    }, [bump])
 
-    const loadPending = async () => {
-        setLoadingOrder(true)
-        await Service.order.pending()
-            .then((response) => {
-                const data = response.data
-                setOrder(data)
-                setTimeout(() => {
-                    setLoadingOrder(false)
-                }, 1500)
-            })
-            .catch((error) => {
-                console.log(error)
-            })
-    }
-
-    const loadCart = async (id: string) => {
-        setLoadingCart(true)
-        await Service.order.detail(id)
-            .then((response) => {
-                const data = response.data.cart
-                setCart(data)
-                setTimeout(() => {
-                    setLoadingCart(false)
-                }, 1500)
-            })
-            .catch((error) => {
-                console.log(error)
-            })
-    }
-
-    useEffect(() => {
-        return () => {
-            setItems([])
-            setOrder([])
-            setDetail({})
-            setCart([])
-        };
-    }, []);
+    const openOrders = pending.data ?? []
 
     return (
-        <>
-            <IonPage id="main-content">
+        <IonPage id="main-content">
+            <IonHeader>
+                <IonToolbar>
+                    <IonTitle>{title}</IonTitle>
+                </IonToolbar>
+            </IonHeader>
+            <IonTabs
+                onIonTabsDidChange={(e) => {
+                    // The tab name lives on the tabs event (the old code read it from a click event, which gave "Undefined").
+                    const tab = String((e as CustomEvent<{ tab: string }>).detail.tab)
+                    setTitle(TITLES[tab] ?? tab)
+                    bump()
+                }}
+            >
+                <IonTab tab="home"><IonContent><Home refreshKey={refreshKey} /></IonContent></IonTab>
+                <IonTab tab="history"><IonContent><History refreshKey={refreshKey} /></IonContent></IonTab>
+                <IonTab tab="menu"><IonContent><Menu refreshKey={refreshKey} /></IonContent></IonTab>
+                <IonTab tab="profile"><IonContent><Profile refreshKey={refreshKey} /></IonContent></IonTab>
+                <IonTabBar slot="bottom">
+                    <IonTabButton tab="home"><IonIcon icon={homeSharp} />Home</IonTabButton>
+                    <IonTabButton tab="history"><IonIcon icon={timeSharp} />History</IonTabButton>
+                    <IonTabButton tab="menu"><IonIcon icon={fastFood} />Menu</IonTabButton>
+                    <IonTabButton tab="profile"><IonIcon icon={personOutline} />Profile</IonTabButton>
+                </IonTabBar>
+            </IonTabs>
+
+            <IonFab slot="fixed" vertical="bottom" horizontal="center">
+                <IonFabButton size="small" aria-label="Orders">
+                    <IonIcon icon={add} />
+                    {openOrders.length > 0 && (
+                        <IonBadge color="danger" style={{ position: 'absolute', top: -6, right: -6 }}>{openOrders.length}</IonBadge>
+                    )}
+                </IonFabButton>
+                <IonFabList side="top">
+                    <IonFabButton color="warning" aria-label="Open orders" onClick={() => setPendingOpen(true)}>
+                        <IonIcon icon={restaurant} color="light" />
+                    </IonFabButton>
+                    <IonFabButton color="danger" aria-label="Create order" onClick={() => setCreateOpen(true)}>
+                        <IonIcon icon={create} color="light" />
+                    </IonFabButton>
+                </IonFabList>
+            </IonFab>
+
+            {/* Open (Dine In) orders. onDidDismiss keeps state in sync when a modal is swiped away. */}
+            <IonModal isOpen={pendingOpen} onDidDismiss={() => setPendingOpen(false)}>
                 <IonHeader>
                     <IonToolbar>
-                        <IonButtons slot="start">
-                            <IonMenuButton></IonMenuButton>
-                        </IonButtons>
-                        <IonTitle>{title}</IonTitle>
+                        <IonTitle>Dine In</IonTitle>
+                        <IonButtons slot="end"><IonButton onClick={() => setPendingOpen(false)}>Close</IonButton></IonButtons>
                     </IonToolbar>
                 </IonHeader>
-                <IonTabs>
-                    <IonTab tab="home">
-                        <div id="home-page">
-                            <IonContent fullscreen={true}>
-                                <Home ref={homeRef} />
-                            </IonContent>
-                        </div>
-                    </IonTab>
-                    <IonTab tab="history">
-                        <div id="history-page">
-                            <IonContent fullscreen={true}>
-                                <History ref={historyRef} />
-                            </IonContent>
-                        </div>
-                    </IonTab>
-                    <IonTab tab="menu">
-                        <div id="menu-page">
-                            <IonContent fullscreen={true}>
-                                <Menu ref={menuRef} />
-                            </IonContent>
-                        </div>
-                    </IonTab>
-                    <IonTab tab="profile">
-                        <div id="profile-page">
-                            <IonContent fullscreen={true}>
-                                <Profile />
-                            </IonContent>
-                        </div>
-                    </IonTab>
-                    <IonTabBar slot="bottom">
-                        <IonTabButton tab="home" onClick={handleTitle}>
-                            <IonIcon icon={homeSharp} />
-                            Home
-                        </IonTabButton>
-                        <IonTabButton tab="history" onClick={handleTitle}>
-                            <IonIcon icon={timeSharp} />
-                            History
-                        </IonTabButton>
-                        <IonTabButton tab="menu" onClick={handleTitle}>
-                            <IonIcon icon={fastFood} />
-                            Menu
-                        </IonTabButton>
-                        <IonTabButton tab="profile" onClick={handleTitle}>
-                            <IonIcon icon={personOutline} />
-                            Profile
-                        </IonTabButton>
-                    </IonTabBar>
-                </IonTabs>
-                <IonFab slot="fixed" vertical="bottom" horizontal="center">
-                    <IonFabButton size='small'>
-                        <IonIcon icon={add}></IonIcon>
-                    </IonFabButton>
-                    <IonFabList side="top">
-                        <IonFabButton color="warning" onClick={() => {
-                            setModalCart(true)
-                            loadPending()
-                        }}>
-                            <IonIcon icon={restaurant} color='light'></IonIcon>
-                        </IonFabButton>
-                        <IonFabButton color={"danger"} onClick={() => setModalCreate(true)}>
-                            <IonIcon icon={create} color='light'></IonIcon>
-                        </IonFabButton>
-                    </IonFabList>
-                </IonFab>
-                <IonModal isOpen={modalCart}>
-                    <IonHeader>
-                        <IonToolbar>
-                            <IonTitle>Dine In</IonTitle>
-                            <IonButtons slot="end">
-                                <IonButton onClick={() => setModalCart(false)}>Close</IonButton>
-                            </IonButtons>
-                        </IonToolbar>
-                    </IonHeader>
-                    <IonContent>
-                        {loadingOrder ? <>
-                            {Array.from(Array(10), (e, i) => {
-                                return (
-                                    <IonCard key={i} className='ion-margin-top'>
-                                        <Shimmer width={500} height={80} />
-                                    </IonCard>
-                                )
-                            })}
-                        </> : <>
-                            {order.map((item, index) => (
-                                <IonCard key={index}>
-                                    <IonCardHeader color={'primary'} style={{ textAlign: 'center' }}>
-                                        <IonCardTitle>{`TABLE ${item.table_number}`}</IonCardTitle>
-                                    </IonCardHeader>
-                                    <IonCardContent>
-                                        <IonList inset={true} lines="none">
-                                            <IonItem>
-                                                <IonLabel>Order ID {++index}</IonLabel>
-                                                <IonNote slot="end">{item.order_number}</IonNote>
-                                            </IonItem>
-                                            <IonItem>
-                                                <IonLabel>Order Type</IonLabel>
-                                                <IonNote slot="end" color={item.order_type === 'Dine In' ? 'success' : 'primary'}>
-                                                    <IonIcon style={{ marginRight: '5px' }} icon={item.order_type === 'Dine In' ? fastFood : rocket} />{item.order_type}
-                                                </IonNote>
-                                            </IonItem>
-                                            <IonItem>
-                                                <IonLabel>Order Date</IonLabel>
-                                                <IonNote slot="end">{item.created_at}</IonNote>
-                                            </IonItem>
-                                            <IonItem>
-                                                <IonLabel>Customer Name</IonLabel>
-                                                <IonNote slot="end">{item.customer_name}</IonNote>
-                                            </IonItem>
-                                            <IonItem>
-                                                <IonLabel>Casheir Name</IonLabel>
-                                                <IonNote slot="end">{item.cashier_name}</IonNote>
-                                            </IonItem>
-                                            {item.order_type === 'Dine In' ? <>
-                                                <IonItem>
-                                                    <IonLabel>Table</IonLabel>
-                                                    <IonNote slot="end">{item.table_number}</IonNote>
-                                                </IonItem>
-                                            </> : <></>}
-                                            <IonItem>
-                                                <IonLabel color={'primary'}>Total Item</IonLabel>
-                                                <IonNote slot="end" color={'primary'}>{item.total_item}</IonNote>
-                                            </IonItem>
-                                            <IonItem>
-                                                <IonLabel color={'danger'}>Total Paid</IonLabel>
-                                                <IonNote slot="end" color={'danger'}>{' '}${parseFloat(item.total_paid).toFixed(2)}</IonNote>
-                                            </IonItem>
-                                        </IonList>
-                                    </IonCardContent>
-                                    <div style={{ textAlign: 'center' }}>
-                                        <IonButton onClick={() => {
-                                            setModalView(true)
-                                            setDetail(item)
-                                            loadCart(item._id)
-                                        }} fill="clear" color={"warning"} size='small'><IonIcon icon={search} />{' '}View</IonButton>
-                                        <IonButton onClick={() => {
-                                            setModalCheckout(true)
-                                            setDetail(item)
-                                        }} fill="clear" color={"success"} size='small'><IonIcon icon={wallet} />{' '}Checkout</IonButton>
-                                    </div>
-                                </IonCard>
-                            ))}
-                        </>}
-                    </IonContent>
-                </IonModal>
-                <IonModal isOpen={modalView}>
-                    <IonHeader>
-                        <IonToolbar>
-                            <IonTitle>Detail Order</IonTitle>
-                            <IonButtons slot="end">
-                                <IonButton onClick={() => setModalView(false)}>Close</IonButton>
-                            </IonButtons>
-                        </IonToolbar>
-                    </IonHeader>
-                    <IonContent>
+                <IonContent>
+                    {pending.loading ? (
+                        <ListSkeleton count={4} height={120} />
+                    ) : pending.error && !pending.data ? (
+                        <ErrorState message={pending.error} onRetry={pending.reload} />
+                    ) : openOrders.length === 0 ? (
+                        <IonCard><IonCardContent className="ion-text-center"><small>No open orders. Everything has been paid.</small></IonCardContent></IonCard>
+                    ) : (
+                        openOrders.map((o) => (
+                            <OrderCard key={o.id} order={o}>
+                                <IonButton fill="clear" color="warning" size="small" onClick={() => setViewId(o.id)}>
+                                    <IonIcon icon={search} />&nbsp;View
+                                </IonButton>
+                                <IonButton fill="clear" color="success" size="small" onClick={() => setCheckoutId(o.id)}>
+                                    <IonIcon icon={wallet} />&nbsp;Checkout
+                                </IonButton>
+                            </OrderCard>
+                        ))
+                    )}
+                </IonContent>
+            </IonModal>
+
+            <IonModal isOpen={viewId !== null} onDidDismiss={() => setViewId(null)}>
+                <IonHeader>
+                    <IonToolbar>
+                        <IonTitle>Detail Order</IonTitle>
+                        <IonButtons slot="end"><IonButton onClick={() => setViewId(null)}>Close</IonButton></IonButtons>
+                    </IonToolbar>
+                </IonHeader>
+                <IonContent>
+                    {view.loading ? (
+                        <ListSkeleton count={4} />
+                    ) : view.error || !view.data ? (
+                        <ErrorState message={view.error || 'Could not load this order.'} onRetry={view.reload} />
+                    ) : (
                         <IonCard>
-                            <IonCardHeader color={'primary'} style={{ textAlign: 'center' }}>
-                                <IonCardTitle>{`TABLE ${detail?.table_number}`}</IonCardTitle>
+                            <IonCardHeader color="primary" style={{ textAlign: 'center' }}>
+                                <IonCardTitle>{view.data.order.orderType === 'Dine In' ? `TABLE ${view.data.order.tableNumber}` : 'TAKE AWAY'}</IonCardTitle>
                             </IonCardHeader>
                             <IonCardContent>
-                                {loadingCart ? <>
-                                    {Array.from(Array(10), (e, i) => {
-                                        return (
-                                            <IonCard key={i} className='ion-margin-top'>
-                                                <Shimmer width={500} height={80} />
-                                            </IonCard>
-                                        )
-                                    })}
-                                </> : <>
-                                    <DetailOrder items={cart} totalPaid={detail?.total_paid} />
-                                </>}
+                                <DetailOrder items={view.data.cart} totalPaid={view.data.order.totalPaid} />
                             </IonCardContent>
-                            <div style={{ textAlign: 'center' }}>
-                                <IonButton onClick={() => setModalCheckout(true)} fill="clear" color={"success"} size='small'><IonIcon icon={wallet} />{' '}Checkout</IonButton>
-                            </div>
+                            {view.data.order.status === 0 && (
+                                <div style={{ textAlign: 'center' }}>
+                                    <IonButton
+                                        fill="clear"
+                                        color="success"
+                                        size="small"
+                                        onClick={() => {
+                                            const id = viewId
+                                            setViewId(null) // close this modal first instead of stacking another on top
+                                            setCheckoutId(id)
+                                        }}
+                                    >
+                                        <IonIcon icon={wallet} />&nbsp;Checkout
+                                    </IonButton>
+                                </div>
+                            )}
                         </IonCard>
-                    </IonContent>
-                </IonModal>
-                <IonModal isOpen={modalCheckout}>
-                    <IonHeader>
-                        <IonToolbar>
-                            <IonTitle>Checkout Order</IonTitle>
-                            <IonButtons slot="end">
-                                <IonButton onClick={() => setModalCheckout(false)}>Close</IonButton>
-                            </IonButtons>
-                        </IonToolbar>
-                    </IonHeader>
-                    <IonContent>
-                        <CheckoutOrder callback={finishOrder} orderId={detail?._id} />
-                    </IonContent>
-                </IonModal>
-                <IonModal isOpen={modalCreate}>
-                    <IonHeader>
-                        <IonToolbar>
-                            <IonTitle>Create New Order</IonTitle>
-                            <IonButtons slot="end">
-                                <IonButton onClick={() => setModalCreate(false)}>Close</IonButton>
-                            </IonButtons>
-                        </IonToolbar>
-                    </IonHeader>
-                    <IonContent>
-                        <CreateOrder callback={finishOrder} />
-                    </IonContent>
-                </IonModal>
-            </IonPage>
-        </>
+                    )}
+                </IonContent>
+            </IonModal>
+
+            <IonModal isOpen={checkoutId !== null} onDidDismiss={() => setCheckoutId(null)}>
+                <IonHeader>
+                    <IonToolbar>
+                        <IonTitle>Checkout Order</IonTitle>
+                        <IonButtons slot="end"><IonButton onClick={() => setCheckoutId(null)}>Close</IonButton></IonButtons>
+                    </IonToolbar>
+                </IonHeader>
+                <IonContent>
+                    {checkoutId !== null && <CheckoutOrder orderId={checkoutId} callback={finishOrder} onClose={() => setCheckoutId(null)} />}
+                </IonContent>
+            </IonModal>
+
+            <IonModal isOpen={createOpen} onDidDismiss={() => setCreateOpen(false)}>
+                <IonHeader>
+                    <IonToolbar>
+                        <IonTitle>Create New Order</IonTitle>
+                        <IonButtons slot="end"><IonButton onClick={() => setCreateOpen(false)}>Close</IonButton></IonButtons>
+                    </IonToolbar>
+                </IonHeader>
+                <IonContent>{createOpen && <CreateOrder callback={finishOrder} />}</IonContent>
+            </IonModal>
+        </IonPage>
     )
 }
 
-export default MainLayout;
+export default MainLayout

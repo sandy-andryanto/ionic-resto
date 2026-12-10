@@ -17,3 +17,18 @@ ion-thumbnail {
     width: 70px;
     height: 70px;
 }
+/* Placeholder shown when a menu item has no image */
+.image-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ion-color-light);
+  color: var(--ion-color-medium);
+  font-size: 28px;
+}
+
+/* Lottie animations on the splash / disconnect screens */
+.player {
+  max-width: 260px;
+  margin: 0 auto;
+}

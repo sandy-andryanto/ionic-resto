@@ -29,7 +29,6 @@
 		Authentication
 		<ol type="1">
 			<li>Login</li>
-			<li>Register</li>
 			<li>Forgot Password</li>
 			<li>Reset Password</li>
 		</ol>
@@ -44,11 +43,12 @@
 	<li>
 		General Page
 		<ol type="1">
-			<li>Home</li>
-			<li>Menu Catalog</li>
-			<li>Menu Detail Page</li>
-			<li>Order Menu</li>
+			<li>Home (sales summary, table status, best sellers)</li>
+			<li>Menu Catalog (search and category filter)</li>
+			<li>Create Order (Dine In or Take Away)</li>
+			<li>Open Orders (Dine In orders waiting for payment)</li>
 			<li>Checkout Process</li>
+			<li>Order History (search and infinite scroll)</li>
 		</ol>
 	</li>
 </ol>
@@ -57,22 +57,24 @@
 
 <ol type="1">
 	<li>Visual Studio Code</li>
-	<li>Android or IOS SDK with Emulator</li>
-	<li>Android Studio Or XCode</li>
+	<li>Android Studio with an Android Emulator, or Xcode with an iOS Simulator</li>
 	<li>Modern Web Browser</li>
 	<li>Git 2.4</li>
 	<li>
 		Backend Technologies
 		<ol type="1">
-			<li>Mongo DB</li>
-			<li>Node JS LTS</li>
-			<li>Express JS for REST API </li>
+			<li>PostgreSQL 14 or newer</li>
+			<li>Node JS 22 LTS</li>
+			<li>Express JS for REST API</li>
+			<li>Sequelize ORM with Sequelize CLI migrations</li>
 		</ol>
 	</li>
 	<li>
 		Frontend Technologies
 		<ol type="1">
-			<li>Ionic Hybrid Mobile Framework</li>
+			<li>Ionic Framework 8 with React 18</li>
+			<li>Vite and TypeScript</li>
+			<li>Capacitor for the Android and iOS builds</li>
 		</ol>
 	</li>
 </ol>
@@ -86,65 +88,118 @@ cd ionic-resto
 
 #### 2. Install backend dependencies, please move to directory ionic-resto/backend
 ```shell
-npm install -g @ionic/cli
-npm install nodemon -g
+cd backend
 npm install
 ```
 
-#### 3. Make a .env file and customize its settings 
+#### 3. Create the PostgreSQL database
 ```shell
-APP_ENV=development
-APP_TIMEZONE=Asia/Jakarta
-JWT_KEY=
-DB_DSN=mongodb://admin:password@localhost:27017/db
-```
-
-#### 4. Start MongoDB Service and Running REST API
-```shell
-# in Windows
-net start MongoDB
-
 # in Linux
-sudo systemctl start mongod
-sudo systemctl enable mongod
+sudo systemctl start postgresql
+sudo -u postgres psql -c "CREATE USER resto WITH PASSWORD 'password';"
+sudo -u postgres psql -c "CREATE DATABASE resto OWNER resto;"
 
-# create database
-mongosh
-use my_database
-
-
-# running backend services
-nodemon
+# in Windows, start the PostgreSQL service, then use psql (or pgAdmin) to run the same two statements
 ```
 
-#### 5. Install frontend dependencies, please move to directory ionic-resto/frontend
+#### 4. Make a .env file in the backend directory and customize its settings
 ```shell
+APP_NAME="Favorite Resto"
+APP_PORT=8000
+APP_ENVIRONTMENT=development
+
+DB_HOST=localhost
+DB_PORT=5432
+DB_NAME=resto
+DB_USER=resto
+DB_PASSWORD=password
+# Optional: a full URL overrides the DB_* values above
+# DATABASE_URL=postgres://resto:password@localhost:5432/resto
+
+TZ=UTC
+JWT_SECRET_KEY=change-this-to-a-long-random-string
+```
+
+#### 5. Run the database migrations and start the REST API
+```shell
+# create the tables
+npm run db:migrate
+
+# start the API (demo data is seeded automatically the first time it starts)
+npm start
+```
+The API is now available at `http://localhost:8000/api` (health check: `http://localhost:8000/api/ping`).
+
+Other migration commands: `npm run db:migrate:status`, `npm run db:migrate:undo`, `npm run db:migrate:undo:all`.
+
+> Upgrading from the old MongoDB version? A data migration script is available at `backend/scripts/migrate-mongo-to-postgres.js` (`npm run migrate:mongo`).
+
+#### 6. Install frontend dependencies, please move to directory ionic-resto/frontend
+```shell
+cd ../frontend
 npm install
 ```
 
-#### 6. Make a .env.local file and customize its settings 
+#### 7. Make a .env file in the frontend directory and customize its settings
 ```shell
-APP_TITLE="Favorite Resto"
-APP_BACKEND_URL=http://localhost:3000
+cp .env.example .env
 ```
+```shell
+VITE_APP_TITLE="Favorite Resto"
+VITE_APP_BACKEND_URL=http://localhost:8000
+```
+`VITE_APP_BACKEND_URL` is the backend address **without** the trailing `/api`. Pick the value for where the app runs:
 
-#### 7. Run Application 
+| Where the app runs | VITE_APP_BACKEND_URL |
+|---|---|
+| Browser or iOS simulator | `http://localhost:8000` |
+| Android emulator | `http://10.0.2.2:8000` |
+| Physical device (same Wi-Fi) | `http://<your computer's LAN IP>:8000` |
+
+Vite reads this file when it starts, so restart `npm run dev` after changing it.
+
+#### 8. Run Application
 ```shell
 cd frontend
-# Runnning in browser
+
+# Running in browser
 npm run dev
-# Running in Android Emulator
-ionic cordova run android
-# Running in IOS Emulator
-ionic cordova run ios
+
+# Running in Android Emulator (Capacitor)
+npm run build
+npx cap add android      # first time only
+npx cap sync
+npx cap open android     # opens Android Studio, then press Run
+
+# Running in IOS Emulator (Capacitor, macOS only)
+npm run build
+npx cap add ios          # first time only
+npx cap sync
+npx cap open ios         # opens Xcode, then press Run
 ```
+Run `npm run build` and `npx cap sync` again after changing the code or the `.env` file, so the native project gets the latest web build.
 
 <strong>To login in application, please use these credential : </strong> </br>
 email : admin@administrator.example.com </br>
 password : Qwerty123! </br>
 
+## Optional commands (frontend)
+```shell
+npm run typecheck   # TypeScript check
+npm run lint        # ESLint
+npm test            # unit and component tests
+```
 
-#### 8. Access application by entering [https://localhost:5173](https://localhost:5173) in the browser.
+## Troubleshooting
+<ul>
+	<li><strong>"Cannot reach the server" screen on start</strong>: the API is not running, or <code>VITE_APP_BACKEND_URL</code> is wrong for where the app runs (see the table in step 7). Use the Try Again button after fixing it.</li>
+	<li><strong>Database connection error</strong>: check the <code>DB_*</code> values in <code>backend/.env</code> and that PostgreSQL is running.</li>
+	<li><strong>Table "xxx" does not exist</strong>: run <code>npm run db:migrate</code> in the backend directory.</li>
+	<li><strong>Browser shows a CORS error</strong>: make sure the address in <code>VITE_APP_BACKEND_URL</code> is the running API, then restart <code>npm run dev</code>.</li>
+	<li><strong>Android release build cannot call the API</strong>: plain <code>http://</code> is only allowed for development (see <code>capacitor.config.ts</code>), so serve the API over HTTPS in production.</li>
+</ul>
+
+#### 9. Access application by entering [http://localhost:5173](http://localhost:5173) in the browser.
 
 <img height="650" src="https://5an9y4lf0n50.github.io/demo-images/pos-resto/2025-01-16%2020-40-18%20High%20Res%20Screenshot.png" alt="login" />
 <br/>
@@ -157,7 +212,7 @@ password : Qwerty123! </br>
 <img height="650" src="https://5an9y4lf0n50.github.io/demo-images/pos-resto/2025-01-16%2020-43-09%20High%20Res%20Screenshot.png" alt="checkout"/>
 </br>
 
-#### 9. Developer Contact
+#### 10. Developer Contact
 <ul>
 	<li>
 		<strong>Telegram</strong> <a target="_blank" href="https://t.me/sandy_andryanto">https://t.me/sandy_andryanto</a>

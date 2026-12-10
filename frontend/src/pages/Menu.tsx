@@ -1,184 +1,80 @@
-import {
-    IonSearchbar,
-    IonChip,
-    IonLabel,
-    IonIcon,
-    IonItem,
-    IonList,
-    IonCard
-} from '@ionic/react';
+import { IonCard, IonCardContent, IonChip, IonIcon, IonItem, IonLabel, IonList, IonRefresher, IonRefresherContent, IonSearchbar } from '@ionic/react'
+import { iceCream, pizza, refreshCircle, wine } from 'ionicons/icons'
+import { useMemo, useState } from 'react'
+import ErrorState from '../components/ErrorState'
+import ListSkeleton from '../components/ListSkeleton'
+import MenuThumb from '../components/MenuThumb'
+import Rating from '../components/Rating'
+import { useLoader } from '../hooks/useLoader'
+import { money } from '../lib/format'
+import Service from '../Service'
 
-import { iceCream, pizza, wine, star, starOutline, refreshCircle } from 'ionicons/icons';
-import { useState, useEffect, forwardRef, useImperativeHandle } from "react";
-import Service from "../Service"
-import { Shimmer } from 'react-shimmer'
-import Rating from '../components/Rating';
+const CATEGORIES: { name: string; color: string; icon: string }[] = [
+    { name: 'Appetizer', color: 'danger', icon: iceCream },
+    { name: 'Main Course', color: 'warning', icon: pizza },
+    { name: 'Dessert', color: 'tertiary', icon: wine },
+]
 
-const Menu = forwardRef((props, ref) => {
+const Menu: React.FC<{ refreshKey: number }> = ({ refreshKey }) => {
+    const { data, loading, error, reload, refresh } = useLoader(() => Service.menu.list(), [refreshKey])
+    const [search, setSearch] = useState('')
+    const [filter, setFilter] = useState('all')
 
-    useImperativeHandle(ref, () => ({
-        setLoadData() {
-            loadData()
-        }
-    }));
+    const maxRating = useMemo(() => Math.max(0, ...(data ?? []).map((m) => m.rating)), [data])
 
-    const [items, setItems] = useState<any[]>([]);
-    const [itemOriginal, setItemOriginial] = useState<any[]>([]);
-    const [filter, setFilter] = useState("all")
-    const [loading, setLoading] = useState(true)
-    const [errorReseponse, setErrorResponse] = useState('')
-    const [maxRating, setMaxRating] = useState(0)
-
-    const handleInput = (event: any) => {
-        if (event.target.value) {
-            let searchValue = event.target.value
-            searchValue = searchValue.toLowerCase()
-            let searchItems = itemOriginal.filter((item) => item.name.toLowerCase().includes(searchValue) || item.category.toLowerCase().includes(searchValue))
-            setItems(searchItems)
-        } else {
-            setItems(itemOriginal)
-        }
-    }
-
-    const handleFilter = (event: any, category: string) => {
-        const e = event
-        e.preventDefault();
-        setFilter(category)
-        if (category === 'all') {
-            setItems(itemOriginal)
-        } else {
-            setItems(itemOriginal)
-            let searchItems = itemOriginal.filter((item) => item.category.toLowerCase().includes(category.toLowerCase()))
-            if (searchItems.length > 0) {
-                setItems(searchItems)
-            }
-        }
-    }
-
-    const getCategory = (name: string) => {
-        if (name === 'Appetizer') {
-            return (
-                <IonChip color={"danger"}>
-                    <IonIcon icon={iceCream}></IonIcon>
-                    <IonLabel>Appetizer</IonLabel>
-                </IonChip>
-            )
-        } else if (name === 'Main Course') {
-            return (
-                <IonChip color={"warning"}>
-                    <IonIcon icon={pizza}></IonIcon>
-                    <IonLabel>Main Course</IonLabel>
-                </IonChip>
-            )
-        } else if (name === 'Dessert') {
-            return (
-                <IonChip color={"tertiary"}>
-                    <IonIcon icon={wine}></IonIcon>
-                    <IonLabel>Dessert</IonLabel>
-                </IonChip>
-            )
-        } else {
-            return (
-                <IonChip color={"secondary"}>
-                    <IonIcon icon={refreshCircle}></IonIcon>
-                    <IonLabel>All</IonLabel>
-                </IonChip>
-            )
-        }
-    }
-
-    const loadData = async () => {
-        setLoading(true)
-        await Service.menu.list()
-            .then((response) => {
-                const data = response.data
-                setItems(data)
-                setItemOriginial(data)
-
-                if (data.length > 0) {
-                    const top = data[0]
-                    setMaxRating(top.rating)
-                }
-
-                setTimeout(() => {
-                    setLoading(false)
-                }, 1500)
-            })
-            .catch((error) => {
-                const msg = error.status === 401 ? Service.expiredMessage : (error.message || error.response.data?.message)
-                setErrorResponse(msg)
-            })
-    }
-
-
-    useEffect(() => {
-        loadData();
-        return () => {
-            setItems([])
-            setItemOriginial([])
-            setFilter('all')
-            setLoading(true)
-            setErrorResponse('')
-            setMaxRating(0)
-        };
-    }, []);
+    // Search and category filter combine; typing no longer resets the chip and an empty category shows "no items".
+    const items = useMemo(() => {
+        const q = search.trim().toLowerCase()
+        return (data ?? []).filter(
+            (m) =>
+                (filter === 'all' || m.category.toLowerCase() === filter.toLowerCase()) &&
+                (!q || m.name.toLowerCase().includes(q) || m.category.toLowerCase().includes(q)),
+        )
+    }, [data, search, filter])
 
     return (
         <>
-            <div className='ion-margin' style={{ marginTop: '70px' }}>
-                <IonSearchbar onIonClear={() => { setItems(itemOriginal) }} placeholder="Search Menu" showClearButton="always" debounce={1000} onIonInput={(event) => handleInput(event)}></IonSearchbar>
+            <IonRefresher slot="fixed" onIonRefresh={async (e) => { await refresh(); e.detail.complete() }}>
+                <IonRefresherContent />
+            </IonRefresher>
+            <IonSearchbar placeholder="Search Menu" showClearButton="always" debounce={300} onIonInput={(e) => setSearch(String(e.detail.value ?? ''))} />
+            <div style={{ padding: '0 12px' }}>
+                {CATEGORIES.map((c) => (
+                    <IonChip key={c.name} color={c.color} outline={filter !== c.name} onClick={() => setFilter(c.name)}>
+                        <IonIcon icon={c.icon} />
+                        <IonLabel>{c.name}</IonLabel>
+                    </IonChip>
+                ))}
+                <IonChip color="secondary" outline={filter !== 'all'} onClick={() => setFilter('all')}>
+                    <IonIcon icon={refreshCircle} />
+                    <IonLabel>All</IonLabel>
+                </IonChip>
             </div>
-            <div className='ion-padding'>
-                {loading ? <>
-                    {Array.from(Array(10), (e, i) => {
-                        return (
-                            <IonCard key={i} className='ion-margin-top'>
-                                <Shimmer width={500} height={80} />
-                            </IonCard>
-                        )
-                    })}
-                </> : <>
 
-                    <div style={{ textAlign: 'center' }}>
-                        <IonChip color={"danger"} onClick={(event) => handleFilter(event, 'Appetizer')} disabled={filter === 'Appetizer'}>
-                            <IonIcon icon={iceCream}></IonIcon>
-                            <IonLabel>Appetizer</IonLabel>
-                        </IonChip>
-                        <IonChip color={"warning"} onClick={(event) => handleFilter(event, 'Main Course')} disabled={filter === 'Main Course'}>
-                            <IonIcon icon={pizza}></IonIcon>
-                            <IonLabel>Main Course</IonLabel>
-                        </IonChip>
-                        <IonChip color={"tertiary"} onClick={(event) => handleFilter(event, 'Dessert')} disabled={filter === 'Dessert'}>
-                            <IonIcon icon={wine}></IonIcon>
-                            <IonLabel>Dessert</IonLabel>
-                        </IonChip>
-                        <IonChip color={"secondary"} onClick={(event) => handleFilter(event, 'all')} disabled={filter === 'all'}>
-                            <IonIcon icon={refreshCircle}></IonIcon>
-                            <IonLabel>All Category</IonLabel>
-                        </IonChip>
-                    </div>
-                    <IonList lines="none">
-                        {items.map((item, index) => (
-                            <IonItem key={index} className="ion-no-padding ion-margin-top">
-                                <div className='img-list'>
-                                    <img alt={item.name} className='image-cart' src={item.image} />
-                                </div>
-                                <IonLabel className="ion-text-wrap">
-                                    <small style={{ fontWeight: 'bold' }}> {item.name}</small>
-                                    <br />
-                                    <small style={{ fontWeight: 'bold', color: '#28a745' }}>{' '}${parseFloat(item.price['$numberDecimal'].toLocaleString()).toFixed(2)}</small>
-                                    <br />
-                                    <Rating maxRating={maxRating} rating={item.rating} />
-                                </IonLabel>
-                                {getCategory(item.category)}
-                            </IonItem>
-                        ))}
-                    </IonList>
-
-                </>}
-            </div>
+            {loading ? (
+                <ListSkeleton count={8} />
+            ) : error && !data ? (
+                <ErrorState message={error} onRetry={reload} />
+            ) : items.length === 0 ? (
+                <IonCard><IonCardContent className="ion-text-center"><small>No menu items found.</small></IonCardContent></IonCard>
+            ) : (
+                <IonList lines="none">
+                    {items.map((m) => (
+                        <IonItem key={m.id}>
+                            <MenuThumb src={m.image} alt={m.name} />
+                            <IonLabel className="ion-text-wrap">
+                                <small style={{ fontWeight: 'bold' }}>{m.name}</small>
+                                <br />
+                                <small style={{ fontWeight: 'bold', color: '#28a745' }}>{money(m.price)}</small>
+                                <br />
+                                <Rating rating={m.rating} maxRating={maxRating} />
+                            </IonLabel>
+                        </IonItem>
+                    ))}
+                </IonList>
+            )}
         </>
-    );
-})
+    )
+}
 
-export default Menu;
+export default Menu
